@@ -1,0 +1,209 @@
+diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+index 136f114..759cde4 100644
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -3941,6 +3941,7 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+   // Propagate the following switches to the renderer command line (along
+   // with any associated values) if present in the browser command line.
+   static const char* const kSwitchNames[] = {
++      "dice-seed",
+       switches::kDisableInProcessStackTraces,
+       sandbox::policy::switches::kDisableLandlockSandbox,
+       sandbox::policy::switches::kDisableSeccompFilterSandbox,
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+index 1357700..656b28b 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/base_rendering_context_2d.cc
+@@ -98,6 +98,7 @@
+ #include "third_party/blink/renderer/modules/webgpu/gpu_device.h"
+ #include "third_party/blink/renderer/modules/webgpu/gpu_texture.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_code.h"
++#include "third_party/blink/renderer/platform/dice_fingerprint.h"
+ #include "third_party/blink/renderer/platform/fonts/font.h"
+ #include "third_party/blink/renderer/platform/fonts/font_selection_types.h"
+ #include "third_party/blink/renderer/platform/fonts/font_selector.h"
+@@ -2239,9 +2240,21 @@ void BaseRenderingContext2D::DrawTextInternal(
+         Font::DrawType draw_type = (canvas && canvas->IsPrinting())
+                                        ? Font::DrawType::kGlyphsAndClusters
+                                        : Font::DrawType::kGlyphsOnly;
++        const float scale_x = dice_fingerprint::TextScaleX();
++        const bool vary = scale_x != 1;
++        if (vary) {
++          c->save();
++          c->translate(location.x() + dice_fingerprint::TextShift(),
++                       location.y());
++          c->scale(scale_x, dice_fingerprint::TextScaleY());
++          c->translate(-location.x(), -location.y());
++        }
+         text_painter.DrawWithBidiReorder(text_run, run_start, run_end, *font,
+                                          Font::kUseFallbackIfFontNotReady, *c,
+                                          location, *flags, draw_type);
++        if (vary) {
++          c->restore();
++        }
+       },
+       NoOverdraw, bounds, paint_type, CanvasRenderingContext2DState::kNoImage,
+       CanvasPerformanceMonitor::DrawType::kText, /*resolve_filter=*/false);
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
+index 04f229e..2a3712a 100644
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
+@@ -97,6 +97,7 @@
+ #include "third_party/blink/renderer/modules/webgpu/gpu_texture.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_code.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
++#include "third_party/blink/renderer/platform/dice_fingerprint.h"
+ #include "third_party/blink/renderer/platform/fonts/font.h"
+ #include "third_party/blink/renderer/platform/fonts/font_description.h"
+ #include "third_party/blink/renderer/platform/geometry/skia_geometry_utils.h"
+@@ -1651,9 +1652,9 @@ void Canvas2DRecorderContext::DrawPathInternal(
+ 
+   if (path.IsArc()) {
+     const auto& arc = path.arc();
+-    const SkRect oval =
+-        SkRect::MakeLTRB(arc.x - arc.radius, arc.y - arc.radius,
+-                         arc.x + arc.radius, arc.y + arc.radius);
++    const float radius = arc.radius * dice_fingerprint::CurveScale();
++    const SkRect oval = SkRect::MakeLTRB(arc.x - radius, arc.y - radius,
++                                         arc.x + radius, arc.y + radius);
+     const float start_degrees =
+         ClampNonFiniteToZero(base::RadToDeg(arc.start_angle_radians));
+     const float sweep_degrees =
+@@ -1677,6 +1678,15 @@ void Canvas2DRecorderContext::DrawPathInternal(
+ 
+   SkPath sk_path = path.GetPath().GetSkPath();
+   sk_path.setFillType(fill_type);
++  // Only shapes made of curves alone: a straight edge must stay exact.
++  if (const float scale = dice_fingerprint::CurveScale();
++      scale != 1 && sk_path.getSegmentMasks() != 0 &&
++      !(sk_path.getSegmentMasks() & SkPath::kLine_SegmentMask)) {
++    const SkPoint center = sk_path.getBounds().center();
++    sk_path = sk_path.makeTransform(
++        SkMatrix::ScaleTranslate(scale, scale, center.x() * (1 - scale),
++                                 center.y() * (1 - scale)));
++  }
+ 
+   Draw<OverdrawOp::kNone>(
+       /*draw_func=*/
+diff --git a/third_party/blink/renderer/platform/BUILD.gn b/third_party/blink/renderer/platform/BUILD.gn
+index 8f8d207..1b3f9c4 100644
+--- a/third_party/blink/renderer/platform/BUILD.gn
++++ b/third_party/blink/renderer/platform/BUILD.gn
+@@ -647,6 +647,7 @@ component("platform") {
+     "cursors.h",
+     "data_resource_helper.cc",
+     "data_resource_helper.h",
++    "dice_fingerprint.h",
+     "disk_data_allocator.cc",
+     "disk_data_allocator.h",
+     "disk_data_metadata.cc",
+diff --git a/third_party/blink/renderer/platform/audio/dynamics_compressor.cc b/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
+index 8831f4f..0147a97 100644
+--- a/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
++++ b/third_party/blink/renderer/platform/audio/dynamics_compressor.cc
+@@ -38,6 +38,7 @@
+ #include "third_party/blink/renderer/platform/audio/audio_bus.h"
+ #include "third_party/blink/renderer/platform/audio/audio_utilities.h"
+ #include "third_party/blink/renderer/platform/audio/denormal_disabler.h"
++#include "third_party/blink/renderer/platform/dice_fingerprint.h"
+ #include "third_party/blink/renderer/platform/wtf/math_extras.h"
+ #include "third_party/fdlibm/ieee754.h"
+ 
+@@ -142,7 +143,8 @@ void DynamicsCompressor::Process(const AudioBus* source_bus,
+   const float k = UpdateStaticCurveParameters(db_threshold, db_knee, ratio);
+ 
+   // Makeup gain with empirical/perceptual tuning.
+-  const float linear_post_gain = fdlibm::powf(1 / Saturate(1, k), 0.6f);
++  const float linear_post_gain = fdlibm::powf(1 / Saturate(1, k), 0.6f) *
++                                 dice_fingerprint::CompressorGain();
+ 
+   // Attack parameters.
+   const float attack_frames = std::max(0.001f, attack_time) * sample_rate;
+diff --git a/third_party/blink/renderer/platform/dice_fingerprint.h b/third_party/blink/renderer/platform/dice_fingerprint.h
+new file mode 100644
+index 0000000..eb6c69d
+--- /dev/null
++++ b/third_party/blink/renderer/platform/dice_fingerprint.h
+@@ -0,0 +1,82 @@
++// Copyright 2026 The DiceLogin Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_DICE_FINGERPRINT_H_
++#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_DICE_FINGERPRINT_H_
++
++#include <cstdint>
++#include <string>
++#include <string_view>
++
++#include "base/command_line.h"
++
++// Small differences between browser profiles, chosen by --dice-seed=<text>.
++//
++// Values are changed while something is being drawn or calculated, never when a
++// page reads it back. Every way of reading therefore gives the same answer, and
++// flat colours, straight shapes, images and silence stay exact. Without the
++// switch nothing changes.
++namespace blink::dice_fingerprint {
++
++// The number that belongs to `name` in this profile: between -1 and -0.3 or
++// between 0.3 and 1, so that a profile never ends up almost unchanged. 0 when
++// the switch isn't given.
++inline double Variation(std::string_view name) {
++  const std::string seed =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("dice-seed");
++  if (seed.empty()) {
++    return 0;
++  }
++  // FNV-1a and the finalizer of SplitMix64: the same on every platform and in
++  // every version, unlike std::hash.
++  uint64_t hash = 14695981039346656037ull;
++  const auto add = [&hash](std::string_view text) {
++    for (const char c : text) {
++      hash = (hash ^ static_cast<uint8_t>(c)) * 1099511628211ull;
++    }
++  };
++  add(seed);
++  add(":");
++  add(name);
++  hash = (hash ^ (hash >> 30)) * 0xbf58476d1ce4e5b9ull;
++  hash = (hash ^ (hash >> 27)) * 0x94d049bb133111ebull;
++  hash ^= hash >> 31;
++  // 53 bits: every value fits a double exactly. In [-1, 1).
++  const double unit =
++      static_cast<double>(hash >> 11) / static_cast<double>(1ull << 52) - 1.0;
++  return unit < 0 ? -0.3 + 0.7 * unit : 0.3 + 0.7 * unit;
++}
++
++// Size of canvas text, and its shift to the side in pixels.
++inline float TextScaleX() {
++  static const float value =
++      static_cast<float>(1 + 0.003 * Variation("text-x"));
++  return value;
++}
++inline float TextScaleY() {
++  static const float value =
++      static_cast<float>(1 + 0.003 * Variation("text-y"));
++  return value;
++}
++inline float TextShift() {
++  static const float value = static_cast<float>(0.4 * Variation("text-shift"));
++  return value;
++}
++
++// Size of curved canvas shapes.
++inline float CurveScale() {
++  static const float value = static_cast<float>(1 + 0.003 * Variation("curve"));
++  return value;
++}
++
++// Loudness after the audio compressor. Below 0.001 dB: nobody hears it.
++inline float CompressorGain() {
++  static const float value =
++      static_cast<float>(1 + 0.0001 * Variation("compressor"));
++  return value;
++}
++
++}  // namespace blink::dice_fingerprint
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_DICE_FINGERPRINT_H_
