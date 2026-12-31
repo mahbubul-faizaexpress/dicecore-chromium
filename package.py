@@ -87,7 +87,8 @@ def main():
         Path('build/src/chrome/tools/build/win/FILES.cfg'),
         build_outputs, args.cpu_arch, excluded_files)
     filescfg.create_archive(
-        files_generator, tuple(), build_outputs, output, timestamp)
+        # next to chrome.exe: what DiceLogin may ask of this build
+        files_generator, (Path('dicelogin-engine.json'),), build_outputs, output, timestamp)
 
 if __name__ == '__main__':
     main()

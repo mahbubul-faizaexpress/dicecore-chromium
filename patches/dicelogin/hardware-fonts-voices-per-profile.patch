@@ -1,0 +1,214 @@
+diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -3942,6 +3942,9 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+   // with any associated values) if present in the browser command line.
+   static const char* const kSwitchNames[] = {
+       "dice-seed",
++      "dice-cores",
++      "dice-memory",
++      "dice-hide-local-voices",
+       switches::kDisableInProcessStackTraces,
+       sandbox::policy::switches::kDisableLandlockSandbox,
+       sandbox::policy::switches::kDisableSeccompFilterSandbox,
+diff --git a/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc b/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
+--- a/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
++++ b/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
+@@ -14,10 +14,12 @@
+ #include <memory>
+ #include <set>
+ #include <string>
++#include <string_view>
+ #include <tuple>
+ #include <utility>
+ 
+ #include "base/check_op.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/i18n/case_conversion.h"
+@@ -44,6 +46,75 @@ namespace content {
+ 
+ namespace {
+ 
++// --dice-standard-fonts: websites find only the font families that come with
++// every Windows 10 and 11. Fonts added by Office, other programs or the user
++// are the same in every browser profile of a computer and would link them.
++bool DiceStandardFontsOnly() {
++  static const bool on = base::CommandLine::ForCurrentProcess()->HasSwitch(
++      "dice-standard-fonts");
++  return on;
++}
++
++// The family's English name, as Windows lists it.
++bool IsDiceStandardFamily(IDWriteFontCollection* collection, UINT32 index) {
++  static constexpr std::string_view kFamilies[] = {
++    "arial", "arial black", "calibri", "calibri light", "cambria",
++    "cambria math", "candara", "candara light", "comic sans ms", "consolas",
++    "constantia", "corbel", "corbel light", "courier new", "ebrima",
++    "franklin gothic medium", "gabriola", "gadugi", "georgia",
++    "hololens mdl2 assets", "impact", "ink free", "javanese text",
++    "lucida console", "lucida sans unicode", "marlett", "microsoft himalaya",
++    "microsoft new tai lue", "microsoft phagspa", "microsoft sans serif",
++    "microsoft tai le", "microsoft yi baiti", "mingliu-extb",
++    "mingliu_hkscs-extb", "mongolian baiti", "ms gothic", "ms pgothic",
++    "ms ui gothic", "mv boli", "myanmar text", "nsimsun", "palatino linotype",
++    "pmingliu-extb", "segoe fluent icons", "segoe mdl2 assets", "segoe print",
++    "segoe script", "simsun", "simsun-extb", "simsun-extg", "sylfaen", "symbol",
++    "tahoma", "times new roman", "trebuchet ms", "verdana", "webdings",
++    "wingdings",
++  };
++  // These also come in styles with their own family names ("Segoe UI Light").
++  static constexpr std::string_view kWithStyles[] = {
++    "bahnschrift", "cascadia code", "cascadia mono", "leelawadee ui",
++    "malgun gothic", "microsoft jhenghei", "microsoft yahei", "nirmala ui",
++    "segoe ui", "sitka", "yu gothic",
++  };
++  mswr::ComPtr<IDWriteFontFamily> family;
++  mswr::ComPtr<IDWriteLocalizedStrings> names;
++  if (FAILED(collection->GetFontFamily(index, &family)) ||
++      FAILED(family->GetFamilyNames(&names)) || names->GetCount() == 0) {
++    return false;
++  }
++  UINT32 name_index = 0;
++  BOOL found = FALSE;
++  if (FAILED(names->FindLocaleName(L"en-us", &name_index, &found)) || !found) {
++    name_index = 0;
++  }
++  UINT32 length = 0;
++  if (FAILED(names->GetStringLength(name_index, &length))) {
++    return false;
++  }
++  std::vector<wchar_t> name(length + 1);
++  if (FAILED(names->GetString(name_index, name.data(), length + 1))) {
++    return false;
++  }
++  const std::string lower = base::ToLowerASCII(
++      base::WideToUTF8(std::wstring_view(name.data(), length)));
++  for (std::string_view known : kFamilies) {
++    if (lower == known) {
++      return true;
++    }
++  }
++  for (std::string_view known : kWithStyles) {
++    if (lower == known || (lower.size() > known.size() &&
++                           lower.starts_with(known) &&
++                           lower[known.size()] == ' ')) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ // Recorded in Chrome.DWriteFontProxy.InvokedIPC, don't modify or re-order
+ // without also changing DWriteFontProxyIPC.
+ enum class DWriteFontProxyIPC {
+@@ -230,7 +301,9 @@ void DWriteFontProxyImpl::FindFamily(const std::u16string& family_name,
+     HRESULT hr = collection_->FindFamilyName(base::as_wcstr(family_name),
+                                              &index, &exists);
+     if (SUCCEEDED(hr) && exists &&
+-        CheckRequiredStylesPresent(collection_.Get(), family_name, index)) {
++        CheckRequiredStylesPresent(collection_.Get(), family_name, index) &&
++        (!DiceStandardFontsOnly() ||
++         IsDiceStandardFamily(collection_.Get(), index))) {
+       family_index = index;
+     }
+   }
+diff --git a/third_party/blink/common/device_memory/approximated_device_memory.cc b/third_party/blink/common/device_memory/approximated_device_memory.cc
+--- a/third_party/blink/common/device_memory/approximated_device_memory.cc
++++ b/third_party/blink/common/device_memory/approximated_device_memory.cc
+@@ -4,9 +4,13 @@
+ 
+ #include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
+ 
++#include <string>
++
+ #include "base/byte_size.h"
+ #include "base/check_op.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/system/sys_info.h"
+ #include "third_party/blink/public/common/features.h"
+ 
+@@ -21,6 +25,19 @@ void ApproximatedDeviceMemory::Initialize() {
+   if (approximated_device_memory_gb_ > 0.0)
+     return;
+   DCHECK_EQ(0, physical_memory_mb_);
++  // --dice-memory=<GB>: the memory this browser profile reports, to pages and
++  // in the Device-Memory client hint alike. Only values Chrome itself reports.
++  if (base::CommandLine::InitializedForCurrentProcess()) {
++    const std::string value =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++            "dice-memory");
++    int gb = 0;
++    if (base::StringToInt(value, &gb) &&
++        (gb == 2 || gb == 4 || gb == 8 || gb == 16 || gb == 32)) {
++      approximated_device_memory_gb_ = static_cast<float>(gb);
++      return;
++    }
++  }
+   physical_memory_mb_ = ::base::SysInfo::AmountOfTotalPhysicalMemory().InMiB();
+   CalculateAndSetApproximatedDeviceMemory();
+ }
+diff --git a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+--- a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
++++ b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+@@ -4,11 +4,29 @@
+ 
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+ 
++#include <string>
++
++#include "base/command_line.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/system/sys_info.h"
+ 
+ namespace blink {
+ 
+ unsigned NavigatorConcurrentHardware::hardwareConcurrency() const {
++  // --dice-cores=<n>: the number of cores this browser profile reports, in
++  // pages and workers alike.
++  static const unsigned dice_cores = [] {
++    const std::string value =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++            "dice-cores");
++    unsigned cores = 0;
++    return base::StringToUint(value, &cores) && cores >= 1 && cores <= 64
++               ? cores
++               : 0u;
++  }();
++  if (dice_cores) {
++    return dice_cores;
++  }
+   return static_cast<unsigned>(base::SysInfo::NumberOfProcessors());
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/speech/speech_synthesis.cc b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
+--- a/third_party/blink/renderer/modules/speech/speech_synthesis.cc
++++ b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
+@@ -27,6 +27,7 @@
+ 
+ #include <tuple>
+ 
++#include "base/command_line.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
+ #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+@@ -85,7 +86,16 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
+ void SpeechSynthesis::OnSetVoiceList(
+     Vector<mojom::blink::SpeechSynthesisVoicePtr> mojom_voices) {
+   voice_list_.clear();
++  // --dice-hide-local-voices: the voices installed with this computer's system
++  // say which system it is. A profile set up for another system shows only the
++  // voices that aren't on the computer.
++  static const bool hide_local_voices =
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "dice-hide-local-voices");
+   for (auto& mojom_voice : mojom_voices) {
++    if (hide_local_voices && mojom_voice->is_local_service) {
++      continue;
++    }
+     voice_list_.push_back(
+         MakeGarbageCollected<SpeechSynthesisVoice>(std::move(mojom_voice)));
+   }
