@@ -25,4 +25,4 @@ ungoogled-chromium/windows/windows-fix-python.patch
 ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch
 
 dicelogin/canvas-and-audio-per-profile.patch
-dicelogin/hardware-fonts-voices-per-profile.patch
+dicelogin/profile-identity.patch

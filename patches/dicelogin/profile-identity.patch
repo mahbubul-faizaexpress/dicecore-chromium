@@ -1,0 +1,593 @@
+diff --git a/content/browser/renderer_host/render_process_host_impl.cc b/content/browser/renderer_host/render_process_host_impl.cc
+--- a/content/browser/renderer_host/render_process_host_impl.cc
++++ b/content/browser/renderer_host/render_process_host_impl.cc
+@@ -3942,6 +3942,13 @@ void RenderProcessHostImpl::PropagateBrowserCommandLineToRenderer(
+   // with any associated values) if present in the browser command line.
+   static const char* const kSwitchNames[] = {
+       "dice-seed",
++      "dice-cores",
++      "dice-memory",
++      "dice-hide-local-voices",
++      "dice-webgl",
++      "dice-gpu-vendor",
++      "dice-gpu-renderer",
++      "dice-hide-webgpu",
+       switches::kDisableInProcessStackTraces,
+       sandbox::policy::switches::kDisableLandlockSandbox,
+       sandbox::policy::switches::kDisableSeccompFilterSandbox,
+diff --git a/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc b/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
+--- a/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
++++ b/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
+@@ -12,12 +12,16 @@
+ 
+ #include <algorithm>
+ #include <memory>
++#include <optional>
+ #include <set>
+ #include <string>
++#include <string_view>
+ #include <tuple>
+ #include <utility>
+ 
+ #include "base/check_op.h"
++#include "base/command_line.h"
++#include "base/containers/span.h"
+ #include "base/feature_list.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/i18n/case_conversion.h"
+@@ -44,6 +48,261 @@ namespace content {
+ 
+ namespace {
+ 
++// --dice-standard-fonts: websites find only the font families that come with
++// every Windows 10 and 11. Fonts added by Office, other programs or the user
++// are the same in every browser profile of a computer and would link them.
++bool DiceStandardFontsOnly() {
++  static const bool on = base::CommandLine::ForCurrentProcess()->HasSwitch(
++      "dice-standard-fonts");
++  return on;
++}
++
++// The family's English name, as Windows lists it.
++// --dice-fonts-os=mac|linux: a profile set up for another system finds that
++// system's usual fonts, drawn with a Windows font of the same kind, and none of
++// the fonts only Windows has.
++enum class DiceFontsOs { kWindows, kMac, kLinux };
++
++DiceFontsOs GetDiceFontsOs() {
++  static const DiceFontsOs os = [] {
++    const std::string value =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++            "dice-fonts-os");
++    return value == "mac"     ? DiceFontsOs::kMac
++           : value == "linux" ? DiceFontsOs::kLinux
++                              : DiceFontsOs::kWindows;
++  }();
++  return os;
++}
++
++struct DiceFont {
++  std::string_view name;
++  // The Windows family that draws it; empty: the same name.
++  std::string_view windows;
++};
++
++// The Windows family for `family_name` in a profile of another system, or
++// nothing if that system doesn't have it.
++std::optional<std::u16string> DiceFamilyFor(DiceFontsOs os,
++                                            const std::u16string& family_name) {
++  static constexpr DiceFont kMac[] = {
++      {"-apple-system", "segoe ui"},
++      {"academy engraved let", "georgia"},
++      {"american typewriter", "courier new"},
++      {"andale mono", "lucida console"},
++      {"apple chancery", "gabriola"},
++      {"apple color emoji", "segoe ui emoji"},
++      {"apple sd gothic neo", "malgun gothic"},
++      {"apple symbols", "segoe ui symbol"},
++      {"applegothic", "malgun gothic"},
++      {"applemyungjo", "malgun gothic"},
++      {"arial", ""},
++      {"arial black", ""},
++      {"arial hebrew", "arial"},
++      {"arial narrow", "arial"},
++      {"arial rounded mt bold", "arial"},
++      {"arial unicode ms", "arial"},
++      {"avenir", "corbel"},
++      {"avenir next", "corbel"},
++      {"avenir next condensed", "corbel"},
++      {"baskerville", "georgia"},
++      {"big caslon", "georgia"},
++      {"blinkmacsystemfont", "segoe ui"},
++      {"bodoni 72", "constantia"},
++      {"bradley hand", "segoe print"},
++      {"brush script mt", "segoe script"},
++      {"chalkboard", "comic sans ms"},
++      {"chalkboard se", "comic sans ms"},
++      {"chalkduster", "ink free"},
++      {"charter", "cambria"},
++      {"cochin", "constantia"},
++      {"comic sans ms", ""},
++      {"copperplate", "georgia"},
++      {"courier", "courier new"},
++      {"courier new", ""},
++      {"damascus", "segoe ui"},
++      {"didot", "constantia"},
++      {"din alternate", "bahnschrift"},
++      {"din condensed", "bahnschrift"},
++      {"futura", "candara"},
++      {"geeza pro", "segoe ui"},
++      {"geneva", "verdana"},
++      {"georgia", ""},
++      {"gill sans", "calibri"},
++      {"heiti sc", "microsoft yahei"},
++      {"heiti tc", "microsoft jhenghei"},
++      {"helvetica", "arial"},
++      {"helvetica neue", "arial"},
++      {"herculanum", "gabriola"},
++      {"hiragino kaku gothic pron", "yu gothic"},
++      {"hiragino mincho pron", "ms gothic"},
++      {"hiragino sans", "yu gothic"},
++      {"hiragino sans gb", "microsoft yahei"},
++      {"hoefler text", "cambria"},
++      {"impact", ""},
++      {"kailasa", "microsoft himalaya"},
++      {"kohinoor devanagari", "nirmala ui"},
++      {"lucida grande", "lucida sans unicode"},
++      {"luminari", "gabriola"},
++      {"marker felt", "ink free"},
++      {"menlo", "consolas"},
++      {"microsoft sans serif", ""},
++      {"monaco", "lucida console"},
++      {"myanmar mn", "myanmar text"},
++      {"noteworthy", "segoe print"},
++      {"optima", "candara"},
++      {"palatino", "palatino linotype"},
++      {"papyrus", "gabriola"},
++      {"phosphate", "impact"},
++      {"pingfang hk", "microsoft jhenghei"},
++      {"pingfang sc", "microsoft yahei"},
++      {"pingfang tc", "microsoft jhenghei"},
++      {"rockwell", "cambria"},
++      {"savoye let", "segoe script"},
++      {"signpainter", "segoe script"},
++      {"skia", "candara"},
++      {"snell roundhand", "segoe script"},
++      {"songti sc", "simsun"},
++      {"stheiti", "microsoft yahei"},
++      {"stsong", "simsun"},
++      {"superclarendon", "georgia"},
++      {"symbol", ""},
++      {"tahoma", ""},
++      {"thonburi", "leelawadee ui"},
++      {"times", "times new roman"},
++      {"times new roman", ""},
++      {"trattatello", "gabriola"},
++      {"trebuchet ms", ""},
++      {"verdana", ""},
++      {"webdings", ""},
++      {"wingdings", ""},
++      {"wingdings 2", "wingdings"},
++      {"wingdings 3", "wingdings"},
++      {"zapf dingbats", "wingdings"},
++      {"zapfino", "segoe script"},
++  };
++  static constexpr DiceFont kLinux[] = {
++      {"arial", ""},
++      {"bitstream vera sans", "verdana"},
++      {"bitstream vera sans mono", "consolas"},
++      {"bitstream vera serif", "georgia"},
++      {"c059", "georgia"},
++      {"cantarell", "calibri"},
++      {"courier", "courier new"},
++      {"courier new", ""},
++      {"d050000l", "wingdings"},
++      {"dejavu sans", "verdana"},
++      {"dejavu sans mono", "consolas"},
++      {"dejavu serif", "georgia"},
++      {"droid sans", "segoe ui"},
++      {"droid sans mono", "consolas"},
++      {"droid serif", "cambria"},
++      {"freemono", "courier new"},
++      {"freesans", "arial"},
++      {"freeserif", "times new roman"},
++      {"helvetica", "arial"},
++      {"liberation mono", "courier new"},
++      {"liberation sans", "arial"},
++      {"liberation sans narrow", "arial"},
++      {"liberation serif", "times new roman"},
++      {"nimbus mono l", "courier new"},
++      {"nimbus mono ps", "courier new"},
++      {"nimbus roman", "times new roman"},
++      {"nimbus roman no9 l", "times new roman"},
++      {"nimbus sans", "arial"},
++      {"nimbus sans l", "arial"},
++      {"noto color emoji", "segoe ui emoji"},
++      {"noto mono", "lucida console"},
++      {"noto sans", "segoe ui"},
++      {"noto sans cjk jp", "yu gothic"},
++      {"noto sans cjk kr", "malgun gothic"},
++      {"noto sans cjk sc", "microsoft yahei"},
++      {"noto sans cjk tc", "microsoft jhenghei"},
++      {"noto sans mono", "lucida console"},
++      {"noto serif", "cambria"},
++      {"p052", "palatino linotype"},
++      {"standard symbols ps", "symbol"},
++      {"times", "times new roman"},
++      {"times new roman", ""},
++      {"ubuntu", "segoe ui"},
++      {"ubuntu condensed", "segoe ui"},
++      {"ubuntu mono", "consolas"},
++      {"urw bookman", "georgia"},
++      {"urw gothic", "candara"},
++      {"z003", "segoe script"},
++  };
++  const std::string lower =
++      base::UTF16ToUTF8(base::ToLowerASCII(std::u16string_view(family_name)));
++  for (const DiceFont& font : os == DiceFontsOs::kMac
++                                  ? base::span<const DiceFont>(kMac)
++                                  : base::span<const DiceFont>(kLinux)) {
++    if (font.name == lower) {
++      return base::UTF8ToUTF16(font.windows.empty() ? font.name
++                                                    : font.windows);
++    }
++  }
++  return std::nullopt;
++}
++
++bool IsDiceStandardFamily(IDWriteFontCollection* collection, UINT32 index) {
++  static constexpr std::string_view kFamilies[] = {
++    "arial", "arial black", "calibri", "calibri light", "cambria",
++    "cambria math", "candara", "candara light", "comic sans ms", "consolas",
++    "constantia", "corbel", "corbel light", "courier new", "ebrima",
++    "franklin gothic medium", "gabriola", "gadugi", "georgia",
++    "hololens mdl2 assets", "impact", "ink free", "javanese text",
++    "lucida console", "lucida sans unicode", "marlett", "microsoft himalaya",
++    "microsoft new tai lue", "microsoft phagspa", "microsoft sans serif",
++    "microsoft tai le", "microsoft yi baiti", "mingliu-extb",
++    "mingliu_hkscs-extb", "mongolian baiti", "ms gothic", "ms pgothic",
++    "ms ui gothic", "mv boli", "myanmar text", "nsimsun", "palatino linotype",
++    "pmingliu-extb", "segoe fluent icons", "segoe mdl2 assets", "segoe print",
++    "segoe script", "simsun", "simsun-extb", "simsun-extg", "sylfaen", "symbol",
++    "tahoma", "times new roman", "trebuchet ms", "verdana", "webdings",
++    "wingdings",
++  };
++  // These also come in styles with their own family names ("Segoe UI Light").
++  static constexpr std::string_view kWithStyles[] = {
++    "bahnschrift", "cascadia code", "cascadia mono", "leelawadee ui",
++    "malgun gothic", "microsoft jhenghei", "microsoft yahei", "nirmala ui",
++    "segoe ui", "sitka", "yu gothic",
++  };
++  mswr::ComPtr<IDWriteFontFamily> family;
++  mswr::ComPtr<IDWriteLocalizedStrings> names;
++  if (FAILED(collection->GetFontFamily(index, &family)) ||
++      FAILED(family->GetFamilyNames(&names)) || names->GetCount() == 0) {
++    return false;
++  }
++  UINT32 name_index = 0;
++  BOOL found = FALSE;
++  if (FAILED(names->FindLocaleName(L"en-us", &name_index, &found)) || !found) {
++    name_index = 0;
++  }
++  UINT32 length = 0;
++  if (FAILED(names->GetStringLength(name_index, &length))) {
++    return false;
++  }
++  std::vector<wchar_t> name(length + 1);
++  if (FAILED(names->GetString(name_index, name.data(), length + 1))) {
++    return false;
++  }
++  const std::string lower = base::ToLowerASCII(
++      base::WideToUTF8(std::wstring_view(name.data(), length)));
++  for (std::string_view known : kFamilies) {
++    if (lower == known) {
++      return true;
++    }
++  }
++  for (std::string_view known : kWithStyles) {
++    if (lower == known || (lower.size() > known.size() &&
++                           lower.starts_with(known) &&
++                           lower[known.size()] == ' ')) {
++      return true;
++    }
++  }
++  return false;
++}
++
+ // Recorded in Chrome.DWriteFontProxy.InvokedIPC, don't modify or re-order
+ // without also changing DWriteFontProxyIPC.
+ enum class DWriteFontProxyIPC {
+@@ -224,13 +483,26 @@ void DWriteFontProxyImpl::FindFamily(const std::u16string& family_name,
+   base::UmaHistogramEnumeration("Chrome.DWriteFontProxy.InvokedIPC",
+                                 DWriteFontProxyIPC::kFindFamily);
+   UINT32 family_index = UINT32_MAX;
++  std::u16string lookup_name = family_name;
++  const DiceFontsOs dice_os = GetDiceFontsOs();
++  if (dice_os != DiceFontsOs::kWindows) {
++    std::optional<std::u16string> windows_name =
++        DiceFamilyFor(dice_os, family_name);
++    if (!windows_name) {
++      std::move(callback).Run(family_index);
++      return;
++    }
++    lookup_name = std::move(*windows_name);
++  }
+   if (collection_) {
+     BOOL exists = FALSE;
+     UINT32 index = UINT32_MAX;
+-    HRESULT hr = collection_->FindFamilyName(base::as_wcstr(family_name),
++    HRESULT hr = collection_->FindFamilyName(base::as_wcstr(lookup_name),
+                                              &index, &exists);
+     if (SUCCEEDED(hr) && exists &&
+-        CheckRequiredStylesPresent(collection_.Get(), family_name, index)) {
++        CheckRequiredStylesPresent(collection_.Get(), lookup_name, index) &&
++        (dice_os != DiceFontsOs::kWindows || !DiceStandardFontsOnly() ||
++         IsDiceStandardFamily(collection_.Get(), index))) {
+       family_index = index;
+     }
+   }
+diff --git a/third_party/blink/common/device_memory/approximated_device_memory.cc b/third_party/blink/common/device_memory/approximated_device_memory.cc
+--- a/third_party/blink/common/device_memory/approximated_device_memory.cc
++++ b/third_party/blink/common/device_memory/approximated_device_memory.cc
+@@ -4,9 +4,13 @@
+ 
+ #include "third_party/blink/public/common/device_memory/approximated_device_memory.h"
+ 
++#include <string>
++
+ #include "base/byte_size.h"
+ #include "base/check_op.h"
++#include "base/command_line.h"
+ #include "base/feature_list.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/system/sys_info.h"
+ #include "third_party/blink/public/common/features.h"
+ 
+@@ -21,6 +25,19 @@ void ApproximatedDeviceMemory::Initialize() {
+   if (approximated_device_memory_gb_ > 0.0)
+     return;
+   DCHECK_EQ(0, physical_memory_mb_);
++  // --dice-memory=<GB>: the memory this browser profile reports, to pages and
++  // in the Device-Memory client hint alike. Only values Chrome itself reports.
++  if (base::CommandLine::InitializedForCurrentProcess()) {
++    const std::string value =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++            "dice-memory");
++    int gb = 0;
++    if (base::StringToInt(value, &gb) &&
++        (gb == 2 || gb == 4 || gb == 8 || gb == 16 || gb == 32)) {
++      approximated_device_memory_gb_ = static_cast<float>(gb);
++      return;
++    }
++  }
+   physical_memory_mb_ = ::base::SysInfo::AmountOfTotalPhysicalMemory().InMiB();
+   CalculateAndSetApproximatedDeviceMemory();
+ }
+diff --git a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+--- a/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
++++ b/third_party/blink/renderer/core/frame/navigator_concurrent_hardware.cc
+@@ -4,11 +4,29 @@
+ 
+ #include "third_party/blink/renderer/core/frame/navigator_concurrent_hardware.h"
+ 
++#include <string>
++
++#include "base/command_line.h"
++#include "base/strings/string_number_conversions.h"
+ #include "base/system/sys_info.h"
+ 
+ namespace blink {
+ 
+ unsigned NavigatorConcurrentHardware::hardwareConcurrency() const {
++  // --dice-cores=<n>: the number of cores this browser profile reports, in
++  // pages and workers alike.
++  static const unsigned dice_cores = [] {
++    const std::string value =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++            "dice-cores");
++    unsigned cores = 0;
++    return base::StringToUint(value, &cores) && cores >= 1 && cores <= 64
++               ? cores
++               : 0u;
++  }();
++  if (dice_cores) {
++    return dice_cores;
++  }
+   return static_cast<unsigned>(base::SysInfo::NumberOfProcessors());
+ }
+ 
+diff --git a/third_party/blink/renderer/modules/speech/speech_synthesis.cc b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
+--- a/third_party/blink/renderer/modules/speech/speech_synthesis.cc
++++ b/third_party/blink/renderer/modules/speech/speech_synthesis.cc
+@@ -27,6 +27,7 @@
+ 
+ #include <tuple>
+ 
++#include "base/command_line.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/thread_safe_browser_interface_broker_proxy.h"
+ #include "third_party/blink/public/platform/browser_interface_broker_proxy.h"
+@@ -85,7 +86,16 @@ SpeechSynthesis::SpeechSynthesis(LocalDOMWindow& window)
+ void SpeechSynthesis::OnSetVoiceList(
+     Vector<mojom::blink::SpeechSynthesisVoicePtr> mojom_voices) {
+   voice_list_.clear();
++  // --dice-hide-local-voices: the voices installed with this computer's system
++  // say which system it is. A profile set up for another system shows only the
++  // voices that aren't on the computer.
++  static const bool hide_local_voices =
++      base::CommandLine::ForCurrentProcess()->HasSwitch(
++          "dice-hide-local-voices");
+   for (auto& mojom_voice : mojom_voices) {
++    if (hide_local_voices && mojom_voice->is_local_service) {
++      continue;
++    }
+     voice_list_.push_back(
+         MakeGarbageCollected<SpeechSynthesisVoice>(std::move(mojom_voice)));
+   }
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -32,6 +32,7 @@
+ 
+ #include "base/bit_cast.h"
+ #include "base/byte_size.h"
++#include "base/command_line.h"
+ #include "base/compiler_specific.h"
+ #include "base/feature_list.h"
+ #include "base/memory/scoped_refptr.h"
+@@ -39,6 +40,8 @@
+ #include "base/metrics/histogram_macros.h"
+ #include "base/notimplemented.h"
+ #include "base/numerics/checked_math.h"
++#include "base/strings/strcat.h"
++#include "base/strings/string_util.h"
+ #include "base/strings/stringprintf.h"
+ #include "base/synchronization/lock.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -139,6 +142,7 @@
+ #include "third_party/blink/renderer/modules/xr/xr_system.h"
+ #include "third_party/blink/renderer/platform/bindings/exception_state.h"
+ #include "third_party/blink/renderer/platform/bindings/script_state.h"
++#include "third_party/blink/renderer/platform/dice_fingerprint.h"
+ #include "third_party/blink/renderer/platform/graphics/accelerated_static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/graphics/canvas_2d_resource_provider.h"
+ #include "third_party/blink/renderer/platform/graphics/canvas_non_2d_resource_provider.h"
+@@ -4355,6 +4359,13 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case WebGLDebugRendererInfo::kUnmaskedRendererWebgl:
+       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
++        // --dice-gpu-renderer: the graphics card this profile reports.
++        if (const std::string dice_value =
++                base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++                    "dice-gpu-renderer");
++            !dice_value.empty()) {
++          return WebGLAny(script_state, String::FromUtf8(dice_value));
++        }
+         if (base::FeatureList::IsEnabled(blink::features::kSpoofWebGLInfo))
+           return WebGLAny(script_state, String(blink::features::kSpoofWebGLRendererParam.Get()));
+         return WebGLAny(script_state,
+@@ -4366,6 +4377,13 @@ ScriptValue WebGLRenderingContextBase::getParameter(ScriptState* script_state,
+       return ScriptValue::CreateNull(script_state->GetIsolate());
+     case WebGLDebugRendererInfo::kUnmaskedVendorWebgl:
+       if (ExtensionEnabled(kWebGLDebugRendererInfoName)) {
++        // --dice-gpu-vendor: the graphics card this profile reports.
++        if (const std::string dice_value =
++                base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++                    "dice-gpu-vendor");
++            !dice_value.empty()) {
++          return WebGLAny(script_state, String::FromUtf8(dice_value));
++        }
+         if (base::FeatureList::IsEnabled(blink::features::kSpoofWebGLInfo))
+           return WebGLAny(script_state, String(blink::features::kSpoofWebGLVendorParam.Get()));
+         return WebGLAny(script_state,
+@@ -5612,6 +5630,69 @@ void WebGLRenderingContextBase::scissor(GLint x,
+   ContextGL()->Scissor(x, y, width, height);
+ }
+ 
++namespace {
++
++// --dice-webgl (with --dice-seed): everything WebGL draws is a tiny, fixed bit
++// larger or smaller in each profile, so the same scene gives each profile its
++// own picture. Pages still read back exactly what they drew.
++float DiceVertexScale() {
++  static const float scale =
++      base::CommandLine::ForCurrentProcess()->HasSwitch("dice-webgl")
++          ? static_cast<float>(1 + 0.001 * dice_fingerprint::Variation("webgl"))
++          : 1.0f;
++  return scale;
++}
++
++bool IsGlslIdentifierChar(char c) {
++  return base::IsAsciiAlphaNumeric(c) || c == '_';
++}
++
++// The page's main() is renamed and called from a new main() that then scales
++// the position around the centre of the canvas. getShaderSource() still gives
++// the page's own text, and line numbers in errors stay the same.
++std::string DiceVertexShader(std::string source, float scale) {
++  static constexpr std::string_view kMain = "main";
++  static constexpr std::string_view kRenamed = "dice_main_";
++  if (source.find(kRenamed) != std::string::npos) {
++    return source;
++  }
++  bool renamed = false;
++  size_t pos = 0;
++  while ((pos = source.find(kMain, pos)) != std::string::npos) {
++    const size_t end = pos + kMain.size();
++    size_t paren = end;
++    while (paren < source.size() && base::IsAsciiWhitespace(source[paren])) {
++      ++paren;
++    }
++    size_t before = pos;
++    while (before > 0 && base::IsAsciiWhitespace(source[before - 1])) {
++      --before;
++    }
++    const bool is_main =
++        (pos == 0 || !IsGlslIdentifierChar(source[pos - 1])) &&
++        paren < source.size() && source[paren] == '(' && before < pos &&
++        before >= 4 && source.compare(before - 4, 4, "void") == 0 &&
++        (before == 4 || !IsGlslIdentifierChar(source[before - 5]));
++    if (is_main) {
++      source.replace(pos, kMain.size(), kRenamed);
++      renamed = true;
++      pos += kRenamed.size();
++    } else {
++      pos = end;
++    }
++  }
++  if (!renamed) {
++    return source;
++  }
++  return base::StrCat(
++      {source,
++       base::StringPrintf(
++           "\nvoid main() { dice_main_(); gl_Position.xy *= %.7f; }\n",
++           scale)});
++}
++
++}  // namespace
++
+ void WebGLRenderingContextBase::shaderSource(WebGLShader* shader,
+                                              const String& string) {
+   if (!ValidateWebGLProgramOrShader("shaderSource", shader))
+@@ -5620,7 +5701,15 @@ void WebGLRenderingContextBase::shaderSource(WebGLShader* shader,
+   shader->SetSource(string);
+   DCHECK(ascii_string.Is8Bit() && ascii_string.ContainsOnlyAsciiOrEmpty());
+   const GLchar* shader_data = base::as_chars(ascii_string.Span8()).data();
+-  const GLint shader_length = ascii_string.length();
++  GLint shader_length = ascii_string.length();
++  std::string dice_source;
++  if (const float scale = DiceVertexScale();
++      scale != 1 && shader->GetType() == GL_VERTEX_SHADER &&
++      !ascii_string.empty()) {
++    dice_source = DiceVertexShader(ascii_string.Ascii(), scale);
++    shader_data = dice_source.data();
++    shader_length = static_cast<GLint>(dice_source.size());
++  }
+   ContextGL()->ShaderSource(ObjectOrZero(shader), 1, &shader_data,
+                             &shader_length);
+ }
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu.cc b/third_party/blink/renderer/modules/webgpu/gpu.cc
+--- a/third_party/blink/renderer/modules/webgpu/gpu.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <utility>
+ 
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_macros.h"
+ #include "base/notreached.h"
+@@ -392,6 +393,12 @@ ScriptPromise<IDLNullable<GPUAdapter>> GPU::requestAdapter(
+       MakeGarbageCollected<ScriptPromiseResolver<IDLNullable<GPUAdapter>>>(
+           script_state);
+   auto promise = resolver->Promise();
++  // --dice-hide-webgpu: no adapter, as on a computer whose graphics card
++  // WebGPU doesn't support. Its name would not match the profile's.
++  if (base::CommandLine::ForCurrentProcess()->HasSwitch("dice-hide-webgpu")) {
++    resolver->Resolve(static_cast<GPUAdapter*>(nullptr));
++    return promise;
++  }
+   RequestAdapterImpl(script_state, options, resolver);
+   return promise;
+ }
