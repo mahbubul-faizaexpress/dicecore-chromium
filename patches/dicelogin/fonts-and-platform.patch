@@ -1,0 +1,609 @@
+diff --git a/components/services/font_data/BUILD.gn b/components/services/font_data/BUILD.gn
+--- a/components/services/font_data/BUILD.gn
++++ b/components/services/font_data/BUILD.gn
+@@ -6,6 +6,7 @@ import("//testing/test.gni")
+ 
+ source_set("lib") {
+   sources = [
++    "dice_fonts.h",
+     "font_data_service_impl.cc",
+     "font_data_service_impl.h",
+     "local_font_matcher.cc",
+diff --git a/components/services/font_data/dice_fonts.h b/components/services/font_data/dice_fonts.h
+new file mode 100644
+--- /dev/null
++++ b/components/services/font_data/dice_fonts.h
+@@ -0,0 +1,353 @@
++// --dice-standard-fonts and --dice-fonts-os: which fonts websites find. Used by
++// the font data service and by the DirectWrite font proxy (CSS local()).
++
++#ifndef COMPONENTS_SERVICES_FONT_DATA_DICE_FONTS_H_
++#define COMPONENTS_SERVICES_FONT_DATA_DICE_FONTS_H_
++
++#include <optional>
++#include <span>
++#include <string>
++#include <string_view>
++
++#include "base/command_line.h"
++
++namespace dice_fonts {
++
++// --dice-standard-fonts: websites find only the font families that come with
++// every Windows 10 and 11. Fonts added by Office, other programs or the user
++// are the same in every browser profile of a computer and would link them.
++inline bool StandardOnly() {
++  static const bool on = base::CommandLine::ForCurrentProcess()->HasSwitch(
++      "dice-standard-fonts");
++  return on;
++}
++
++// --dice-fonts-os=mac|linux: a profile set up for another system finds that
++// system's usual fonts, drawn with a Windows font of the same kind, and none of
++// the fonts only Windows has.
++enum class Os { kWindows, kMac, kLinux };
++
++inline Os FontsOs() {
++  static const Os os = [] {
++    const std::string value =
++        base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++            "dice-fonts-os");
++    return value == "mac"     ? Os::kMac
++           : value == "linux" ? Os::kLinux
++                              : Os::kWindows;
++  }();
++  return os;
++}
++
++struct Font {
++  std::string_view name;
++  // The Windows family that draws it; empty: the same name.
++  std::string_view windows;
++};
++
++inline constexpr Font kMacFonts[] = {
++    {"-apple-system", "segoe ui"},
++    {"academy engraved let", "georgia"},
++    {"american typewriter", "courier new"},
++    {"andale mono", "lucida console"},
++    {"apple chancery", "gabriola"},
++    {"apple color emoji", "segoe ui emoji"},
++    {"apple sd gothic neo", "malgun gothic"},
++    {"apple symbols", "segoe ui symbol"},
++    {"applegothic", "malgun gothic"},
++    {"applemyungjo", "malgun gothic"},
++    {"arial", ""},
++    {"arial black", ""},
++    {"arial hebrew", "arial"},
++    {"arial narrow", "arial"},
++    {"arial rounded mt bold", "arial"},
++    {"arial unicode ms", "arial"},
++    {"avenir", "corbel"},
++    {"avenir next", "corbel"},
++    {"avenir next condensed", "corbel"},
++    {"baskerville", "georgia"},
++    {"big caslon", "georgia"},
++    {"blinkmacsystemfont", "segoe ui"},
++    {"bodoni 72", "constantia"},
++    {"bradley hand", "segoe print"},
++    {"brush script mt", "segoe script"},
++    {"chalkboard", "comic sans ms"},
++    {"chalkboard se", "comic sans ms"},
++    {"chalkduster", "ink free"},
++    {"charter", "cambria"},
++    {"cochin", "constantia"},
++    {"comic sans ms", ""},
++    {"copperplate", "georgia"},
++    {"courier", "courier new"},
++    {"courier new", ""},
++    {"damascus", "segoe ui"},
++    {"didot", "constantia"},
++    {"din alternate", "bahnschrift"},
++    {"din condensed", "bahnschrift"},
++    {"futura", "candara"},
++    {"geeza pro", "segoe ui"},
++    {"geneva", "verdana"},
++    {"georgia", ""},
++    {"gill sans", "calibri"},
++    {"heiti sc", "microsoft yahei"},
++    {"heiti tc", "microsoft jhenghei"},
++    {"helvetica", "arial"},
++    {"helvetica neue", "arial"},
++    {"herculanum", "gabriola"},
++    {"hiragino kaku gothic pron", "yu gothic"},
++    {"hiragino mincho pron", "ms gothic"},
++    {"hiragino sans", "yu gothic"},
++    {"hiragino sans gb", "microsoft yahei"},
++    {"hoefler text", "cambria"},
++    {"impact", ""},
++    {"kailasa", "microsoft himalaya"},
++    {"kohinoor devanagari", "nirmala ui"},
++    {"lucida grande", "lucida sans unicode"},
++    {"luminari", "gabriola"},
++    {"marker felt", "ink free"},
++    {"menlo", "consolas"},
++    {"microsoft sans serif", ""},
++    {"monaco", "lucida console"},
++    {"myanmar mn", "myanmar text"},
++    {"noteworthy", "segoe print"},
++    {"optima", "candara"},
++    {"palatino", "palatino linotype"},
++    {"papyrus", "gabriola"},
++    {"phosphate", "impact"},
++    {"pingfang hk", "microsoft jhenghei"},
++    {"pingfang sc", "microsoft yahei"},
++    {"pingfang tc", "microsoft jhenghei"},
++    {"rockwell", "cambria"},
++    {"savoye let", "segoe script"},
++    {"signpainter", "segoe script"},
++    {"skia", "candara"},
++    {"snell roundhand", "segoe script"},
++    {"songti sc", "simsun"},
++    {"stheiti", "microsoft yahei"},
++    {"stsong", "simsun"},
++    {"superclarendon", "georgia"},
++    {"symbol", ""},
++    {"tahoma", ""},
++    {"thonburi", "leelawadee ui"},
++    {"times", "times new roman"},
++    {"times new roman", ""},
++    {"trattatello", "gabriola"},
++    {"trebuchet ms", ""},
++    {"verdana", ""},
++    {"webdings", ""},
++    {"wingdings", ""},
++    {"wingdings 2", "wingdings"},
++    {"wingdings 3", "wingdings"},
++    {"zapf dingbats", "wingdings"},
++    {"zapfino", "segoe script"},
++};
++
++inline constexpr Font kLinuxFonts[] = {
++    {"arial", ""},
++    {"bitstream vera sans", "verdana"},
++    {"bitstream vera sans mono", "consolas"},
++    {"bitstream vera serif", "georgia"},
++    {"c059", "georgia"},
++    {"cantarell", "calibri"},
++    {"courier", "courier new"},
++    {"courier new", ""},
++    {"d050000l", "wingdings"},
++    {"dejavu sans", "verdana"},
++    {"dejavu sans mono", "consolas"},
++    {"dejavu serif", "georgia"},
++    {"droid sans", "segoe ui"},
++    {"droid sans mono", "consolas"},
++    {"droid serif", "cambria"},
++    {"freemono", "courier new"},
++    {"freesans", "arial"},
++    {"freeserif", "times new roman"},
++    {"helvetica", "arial"},
++    {"liberation mono", "courier new"},
++    {"liberation sans", "arial"},
++    {"liberation sans narrow", "arial"},
++    {"liberation serif", "times new roman"},
++    {"nimbus mono l", "courier new"},
++    {"nimbus mono ps", "courier new"},
++    {"nimbus roman", "times new roman"},
++    {"nimbus roman no9 l", "times new roman"},
++    {"nimbus sans", "arial"},
++    {"nimbus sans l", "arial"},
++    {"noto color emoji", "segoe ui emoji"},
++    {"noto mono", "lucida console"},
++    {"noto sans", "segoe ui"},
++    {"noto sans cjk jp", "yu gothic"},
++    {"noto sans cjk kr", "malgun gothic"},
++    {"noto sans cjk sc", "microsoft yahei"},
++    {"noto sans cjk tc", "microsoft jhenghei"},
++    {"noto sans mono", "lucida console"},
++    {"noto serif", "cambria"},
++    {"p052", "palatino linotype"},
++    {"standard symbols ps", "symbol"},
++    {"times", "times new roman"},
++    {"times new roman", ""},
++    {"ubuntu", "segoe ui"},
++    {"ubuntu condensed", "segoe ui"},
++    {"ubuntu mono", "consolas"},
++    {"urw bookman", "georgia"},
++    {"urw gothic", "candara"},
++    {"z003", "segoe script"},
++};
++
++inline std::span<const Font> FontsOf(Os os) {
++  return os == Os::kMac ? std::span<const Font>(kMacFonts)
++                        : std::span<const Font>(kLinuxFonts);
++}
++
++// Only ASCII letters: the names in the lists above have no others.
++inline std::string Lower(std::string_view text) {
++  std::string out(text);
++  for (char& c : out) {
++    if (c >= 'A' && c <= 'Z') {
++      c = static_cast<char>(c - 'A' + 'a');
++    }
++  }
++  return out;
++}
++
++// The Windows family to look up for the family a website asks for, or nothing
++// if the profile's system doesn't have it. An empty name is the default font.
++inline std::optional<std::string> FamilyFor(Os os, std::string_view name) {
++  if (os == Os::kWindows || name.empty()) {
++    return std::string(name);
++  }
++  const std::string lower = Lower(name);
++  for (const Font& font : FontsOf(os)) {
++    if (font.name == lower) {
++      return std::string(font.windows.empty() ? font.name : font.windows);
++    }
++  }
++  return std::nullopt;
++}
++
++// CSS local() asks for one font by its full or PostScript name ("Menlo Bold",
++// "Menlo-Bold"). The Windows font's full name, or nothing.
++inline std::optional<std::string> UniqueNameFor(Os os, std::string_view name) {
++  if (os == Os::kWindows) {
++    return std::string(name);
++  }
++  const auto squash = [](std::string_view text) {
++    std::string out;
++    for (char c : Lower(text)) {
++      if (c != ' ' && c != '-' && c != '_') {
++        out += c;
++      }
++    }
++    return out;
++  };
++  const std::string wanted = squash(name);
++  const Font* best = nullptr;
++  size_t best_length = 0;
++  for (const Font& font : FontsOf(os)) {
++    const std::string family = squash(font.name);
++    if (family.size() > best_length && wanted.starts_with(family)) {
++      best = &font;
++      best_length = family.size();
++    }
++  }
++  if (!best) {
++    return std::nullopt;
++  }
++  // What is left must be a style; "Arial Nova" isn't Arial.
++  static constexpr std::string_view kStyles[] = {
++      "psmt",  "mt",      "regular",  "roman", "book",  "plain",   "medium",
++      "light", "italic",  "oblique",  "bold",  "heavy", "black",   "semi",
++      "demi",  "extra",   "ultra",    "thin",
++  };
++  std::string_view rest = std::string_view(wanted).substr(best_length);
++  bool bold = false;
++  bool italic = false;
++  while (!rest.empty()) {
++    bool known = false;
++    for (std::string_view style : kStyles) {
++      if (rest.starts_with(style)) {
++        bold |= style == "bold" || style == "heavy" || style == "black";
++        italic |= style == "italic" || style == "oblique";
++        rest.remove_prefix(style.size());
++        known = true;
++        break;
++      }
++    }
++    if (!known) {
++      return std::nullopt;
++    }
++  }
++  std::string out(best->windows.empty() ? best->name : best->windows);
++  // Only these have all four styles under these names on every Windows.
++  static constexpr std::string_view kFourStyles[] = {
++      "arial",   "calibri",     "cambria",         "consolas", "courier new",
++      "georgia", "times new roman", "trebuchet ms", "verdana",
++  };
++  for (std::string_view family : kFourStyles) {
++    if (out == family) {
++      out += bold ? " bold" : "";
++      out += italic ? " italic" : "";
++      break;
++    }
++  }
++  return out;
++}
++
++// `family`: the English name Windows gives the family of a font it found.
++// `weight` and `width` as in CSS (400 regular) and OpenType (5 normal).
++inline bool IsStandard(std::string_view family, int weight, int width) {
++  static constexpr std::string_view kFamilies[] = {
++      "arial black", "calibri", "calibri light", "cambria", "cambria math",
++      "candara", "candara light", "comic sans ms", "consolas", "constantia",
++      "corbel", "corbel light", "courier new", "ebrima",
++      "franklin gothic medium", "gabriola", "gadugi", "georgia",
++      "hololens mdl2 assets", "impact", "ink free", "javanese text",
++      "lucida console", "lucida sans unicode", "marlett", "microsoft himalaya",
++      "microsoft new tai lue", "microsoft phagspa", "microsoft sans serif",
++      "microsoft tai le", "microsoft yi baiti", "mingliu-extb",
++      "mingliu_hkscs-extb", "mongolian baiti", "ms gothic", "ms pgothic",
++      "ms ui gothic", "mv boli", "myanmar text", "nsimsun", "palatino linotype",
++      "pmingliu-extb", "segoe fluent icons", "segoe mdl2 assets", "segoe print",
++      "segoe script", "simsun", "simsun-extb", "simsun-extg", "sylfaen",
++      "symbol", "tahoma", "times new roman", "trebuchet ms", "verdana",
++      "webdings", "wingdings",
++  };
++  // These also come in styles with their own family names ("Segoe UI Light").
++  static constexpr std::string_view kWithStyles[] = {
++      "bahnschrift", "cascadia code", "cascadia mono", "leelawadee ui",
++      "malgun gothic", "microsoft jhenghei", "microsoft yahei", "nirmala ui",
++      "segoe ui", "sitka", "yu gothic",
++  };
++  const std::string lower = Lower(family);
++  // Office adds Arial Narrow, and the other Franklin Gothic styles, to families
++  // that Windows has.
++  if (lower == "arial") {
++    return width >= 5;
++  }
++  if (lower == "franklin gothic") {
++    return width >= 5 && weight < 600;
++  }
++  for (std::string_view known : kFamilies) {
++    if (lower == known) {
++      return true;
++    }
++  }
++  for (std::string_view known : kWithStyles) {
++    if (lower == known || (lower.size() > known.size() &&
++                           lower.starts_with(known) &&
++                           lower[known.size()] == ' ')) {
++      return true;
++    }
++  }
++  return false;
++}
++
++// A font the profile must not find, although this computer has it. (With
++// another system's fonts, FamilyFor() has already chosen.)
++inline bool IsHidden(std::string_view family, int weight, int width) {
++  return FontsOs() == Os::kWindows && StandardOnly() &&
++         !IsStandard(family, weight, width);
++}
++
++}  // namespace dice_fonts
++
++#endif  // COMPONENTS_SERVICES_FONT_DATA_DICE_FONTS_H_
+diff --git a/components/services/font_data/font_data_service_impl.cc b/components/services/font_data/font_data_service_impl.cc
+--- a/components/services/font_data/font_data_service_impl.cc
++++ b/components/services/font_data/font_data_service_impl.cc
+@@ -23,6 +23,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/task/thread_pool.h"
+ #include "base/trace_event/trace_event.h"
++#include "components/services/font_data/dice_fonts.h"
+ #include "skia/ext/font_utils.h"
+ #include "third_party/skia/include/core/SkFontStyle.h"
+ #include "third_party/skia/include/core/SkStream.h"
+@@ -92,6 +93,18 @@ constexpr SkFontStyle::Slant ConvertToFontStyle(mojom::TypefaceSlant slant) {
+   NOTREACHED();
+ }
+ 
++// A font this computer has, but the profile must not show.
++bool IsDiceHidden(const sk_sp<SkTypeface>& typeface) {
++  if (!typeface) {
++    return false;
++  }
++  SkString family;
++  typeface->getFamilyName(&family);
++  const SkFontStyle style = typeface->fontStyle();
++  return dice_fonts::IsHidden(std::string_view(family.c_str(), family.size()),
++                              style.weight(), style.width());
++}
++
+ }  // namespace
+ 
+ FontDataServiceImpl::MappedAsset::MappedAsset(
+@@ -278,9 +291,23 @@ void FontDataServiceImpl::MatchFamilyName(const std::string& family_name,
+   // family request.
+   SkFontStyle sk_font_style(style->weight, style->width,
+                             ConvertToFontStyle(style->slant));
+-  MatchResult match = MatchFamily(family_name, sk_font_style);
++  const std::optional<std::string> dice_name =
++      dice_fonts::FamilyFor(dice_fonts::FontsOs(), family_name);
++  if (!dice_name) {
++    std::move(callback).Run(mojom::MatchFamilyNameResponse::NewFailure(
++        mojom::MatchFamilyNameFailure::kNoSuchFamily));
++    return;
++  }
++  MatchResult match = MatchFamily(*dice_name, sk_font_style);
++  if (!dice_name->empty() && IsDiceHidden(match.typeface)) {
++    // Another style of the same family may be one Windows has (Arial Narrow is
++    // in the Arial family), so this isn't "no such family".
++    std::move(callback).Run(mojom::MatchFamilyNameResponse::NewFailure(
++        mojom::MatchFamilyNameFailure::kNoMatch));
++    return;
++  }
+   mojom::MatchFamilyNameResultPtr result =
+-      CreateMatchFamilyNameResult(match.typeface, family_name, sk_font_style);
++      CreateMatchFamilyNameResult(match.typeface, *dice_name, sk_font_style);
+   if (result) {
+     std::move(callback).Run(
+         mojom::MatchFamilyNameResponse::NewResult(std::move(result)));
+@@ -344,12 +371,15 @@ void FontDataServiceImpl::MatchFamilyNameCharacter(
+     bcp47s_array.push_back(bcp47.c_str());
+   }
+ 
++  const std::string dice_name =
++      dice_fonts::FamilyFor(dice_fonts::FontsOs(), family_name)
++          .value_or(std::string());
+   sk_sp<SkTypeface> typeface = font_manager_->matchFamilyStyleCharacter(
+-      family_name.c_str(), sk_font_style, bcp47s_array.data(), bcp47s.size(),
++      dice_name.c_str(), sk_font_style, bcp47s_array.data(), bcp47s.size(),
+       character);
+ 
+   std::move(callback).Run(
+-      CreateMatchFamilyNameResult(typeface, family_name, sk_font_style));
++      CreateMatchFamilyNameResult(typeface, dice_name, sk_font_style));
+ }
+ 
+ void FontDataServiceImpl::GetAllFamilyNames(
+@@ -381,14 +411,22 @@ void FontDataServiceImpl::LegacyMakeTypeface(
+   SkFontStyle sk_font_style(style->weight, style->width,
+                             ConvertToFontStyle(style->slant));
+ 
++  std::optional<std::string> dice_name;
++  if (family_name) {
++    dice_name = dice_fonts::FamilyFor(dice_fonts::FontsOs(), *family_name);
++  }
+   sk_sp<SkTypeface> typeface = font_manager_->legacyMakeTypeface(
+-      family_name ? family_name->c_str() : nullptr, sk_font_style);
++      dice_name ? dice_name->c_str() : nullptr, sk_font_style);
++  if (dice_name && IsDiceHidden(typeface)) {
++    dice_name.reset();
++    typeface = font_manager_->legacyMakeTypeface(nullptr, sk_font_style);
++  }
+ 
+   // CreateMatchFamilyNameResult uses `family_name` to check against a list of
+   // hard-coded family names so passing "" when `family_name` is `nullopt` is
+   // OK.
+   std::move(callback).Run(CreateMatchFamilyNameResult(
+-      typeface, family_name ? *family_name : "", sk_font_style));
++      typeface, dice_name ? *dice_name : "", sk_font_style));
+ }
+ 
+ size_t FontDataServiceImpl::GetOrCreateAssetIndex(
+diff --git a/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc b/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
+--- a/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
++++ b/content/browser/renderer_host/dwrite_font_proxy_impl_win.cc
+@@ -12,6 +12,7 @@
+ 
+ #include <algorithm>
+ #include <memory>
++#include <optional>
+ #include <set>
+ #include <string>
+ #include <tuple>
+@@ -30,6 +31,7 @@
+ #include "base/threading/thread_restrictions.h"
+ #include "base/time/time.h"
+ #include "base/trace_event/trace_event.h"
++#include "components/services/font_data/dice_fonts.h"
+ #include "content/browser/renderer_host/dwrite_font_file_util_win.h"
+ #include "mojo/public/cpp/bindings/callback_helpers.h"
+ #include "mojo/public/cpp/bindings/self_owned_receiver.h"
+@@ -44,6 +46,25 @@ namespace content {
+ 
+ namespace {
+ 
++// The English name in a list of a font's or family's names.
++std::string DiceEnglishName(IDWriteLocalizedStrings* names) {
++  UINT32 index = 0;
++  BOOL found = FALSE;
++  if (FAILED(names->FindLocaleName(L"en-us", &index, &found)) || !found) {
++    index = 0;
++  }
++  UINT32 length = 0;
++  if (names->GetCount() == 0 ||
++      FAILED(names->GetStringLength(index, &length))) {
++    return std::string();
++  }
++  std::vector<wchar_t> name(length + 1);
++  if (FAILED(names->GetString(index, name.data(), length + 1))) {
++    return std::string();
++  }
++  return base::WideToUTF8(std::wstring_view(name.data(), length));
++}
++
+ // Recorded in Chrome.DWriteFontProxy.InvokedIPC, don't modify or re-order
+ // without also changing DWriteFontProxyIPC.
+ enum class DWriteFontProxyIPC {
+@@ -224,14 +245,23 @@ void DWriteFontProxyImpl::FindFamily(const std::u16string& family_name,
+   base::UmaHistogramEnumeration("Chrome.DWriteFontProxy.InvokedIPC",
+                                 DWriteFontProxyIPC::kFindFamily);
+   UINT32 family_index = UINT32_MAX;
+-  if (collection_) {
++  const std::optional<std::string> dice_name = dice_fonts::FamilyFor(
++      dice_fonts::FontsOs(), base::UTF16ToUTF8(family_name));
++  if (collection_ && dice_name) {
++    const std::u16string lookup_name = base::UTF8ToUTF16(*dice_name);
+     BOOL exists = FALSE;
+     UINT32 index = UINT32_MAX;
+-    HRESULT hr = collection_->FindFamilyName(base::as_wcstr(family_name),
++    HRESULT hr = collection_->FindFamilyName(base::as_wcstr(lookup_name),
+                                              &index, &exists);
+     if (SUCCEEDED(hr) && exists &&
+-        CheckRequiredStylesPresent(collection_.Get(), family_name, index)) {
+-      family_index = index;
++        CheckRequiredStylesPresent(collection_.Get(), lookup_name, index)) {
++      mswr::ComPtr<IDWriteFontFamily> family;
++      mswr::ComPtr<IDWriteLocalizedStrings> names;
++      if (SUCCEEDED(collection_->GetFontFamily(index, &family)) &&
++          SUCCEEDED(family->GetFamilyNames(&names)) &&
++          !dice_fonts::IsHidden(DiceEnglishName(names.Get()), 400, 5)) {
++        family_index = index;
++      }
+     }
+   }
+   std::move(callback).Run(family_index);
+@@ -488,6 +518,11 @@ void DWriteFontProxyImpl::MatchUniqueFont(
+ 
+   callback = mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(callback),
+                                                          base::File(), 0);
++  const std::optional<std::string> dice_name = dice_fonts::UniqueNameFor(
++      dice_fonts::FontsOs(), base::UTF16ToUTF8(unique_font_name));
++  if (!dice_name) {
++    return;
++  }
+   InitializeDirectWrite();
+ 
+   // We must not get here if this version of DWrite can't handle performing the
+@@ -510,10 +545,10 @@ void DWriteFontProxyImpl::MatchUniqueFont(
+   mswr::ComPtr<IDWriteFontSet> filtered_set;
+ 
+   auto filter_set = [&system_font_set, &filtered_set,
+-                     &unique_font_name](DWRITE_FONT_PROPERTY_ID property_id) {
++                     &dice_name](DWRITE_FONT_PROPERTY_ID property_id) {
+     TRACE_EVENT0("dwrite,fonts",
+                  "DWriteFontProxyImpl::MatchUniqueFont::filter_set");
+-    std::wstring unique_font_name_wide = base::UTF16ToWide(unique_font_name);
++    std::wstring unique_font_name_wide = base::UTF8ToWide(*dice_name);
+     DWRITE_FONT_PROPERTY search_property = {property_id,
+                                             unique_font_name_wide.c_str(), L""};
+     // GetMatchingFonts() matches all languages according to:
+@@ -546,6 +581,14 @@ void DWriteFontProxyImpl::MatchUniqueFont(
+   if (FAILED(hr))
+     return;
+ 
++  mswr::ComPtr<IDWriteLocalizedStrings> dice_names;
++  if (FAILED(first_font_face_3->GetFamilyNames(&dice_names)) ||
++      dice_fonts::IsHidden(DiceEnglishName(dice_names.Get()),
++                           first_font_face_3->GetWeight(),
++                           first_font_face_3->GetStretch())) {
++    return;
++  }
++
+   mswr::ComPtr<IDWriteFontFace> first_font_face;
+   hr = first_font_face_3.As<IDWriteFontFace>(&first_font_face);
+   if (FAILED(hr))
+diff --git a/third_party/blink/renderer/core/execution_context/navigator_base.cc b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+--- a/third_party/blink/renderer/core/execution_context/navigator_base.cc
++++ b/third_party/blink/renderer/core/execution_context/navigator_base.cc
+@@ -4,6 +4,9 @@
+ 
+ #include "third_party/blink/renderer/core/execution_context/navigator_base.h"
+ 
++#include <string>
++
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "build/build_config.h"
+ #include "third_party/blink/public/common/features.h"
+@@ -67,6 +70,14 @@ String NavigatorBase::userAgent() const {
+ }
+ 
+ String NavigatorBase::platform() const {
++  // --dice-platform=<text>: the platform this browser profile reports, in pages
++  // and workers alike (DevTools' override reaches pages only).
++  static const std::string& dice_platform = *new std::string(
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++          "dice-platform"));
++  if (!dice_platform.empty()) {
++    return String::FromUtf8(dice_platform);
++  }
+ #if BUILDFLAG(IS_ANDROID)
+   // We need to check the ReduceUserAgentMinorVersion feature flag for
+   // Android WebView, which does not currently ship a reduced User-Agent.

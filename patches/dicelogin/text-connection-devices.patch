@@ -1,0 +1,248 @@
+diff --git a/third_party/blink/renderer/modules/mediastream/media_devices.cc b/third_party/blink/renderer/modules/mediastream/media_devices.cc
+--- a/third_party/blink/renderer/modules/mediastream/media_devices.cc
++++ b/third_party/blink/renderer/modules/mediastream/media_devices.cc
+@@ -5,8 +5,10 @@
+ #include "third_party/blink/renderer/modules/mediastream/media_devices.h"
+ 
+ #include <algorithm>
++#include <string>
+ #include <utility>
+ 
++#include "base/command_line.h"
+ #include "base/feature_list.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "base/notreached.h"
+@@ -1495,6 +1497,37 @@
+     }
+   }
+ 
++  // --dice-media=<m><c><s>, each 0 or 1: whether a site finds a microphone, a
++  // camera and a speaker before it has permission. Chrome then shows one of a
++  // kind at most, without name or id. With permission the real ones are shown.
++  const std::string dice_media =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("dice-media");
++  if (dice_media.size() == 3 &&
++      std::ranges::all_of(media_devices, [](const auto& device) {
++        return device->deviceId().empty() && device->label().empty();
++      })) {
++    media_devices.clear();
++    const auto add = [&](mojom::blink::MediaDeviceType type) {
++      const String none = g_empty_string;
++      if (type == mojom::blink::MediaDeviceType::kMediaAudioOutput) {
++        media_devices.push_back(
++            MakeGarbageCollected<MediaDeviceInfo>(none, none, none, type));
++      } else {
++        media_devices.push_back(
++            MakeGarbageCollected<InputDeviceInfo>(none, none, none, type));
++      }
++    };
++    if (dice_media[0] == '1') {
++      add(mojom::blink::MediaDeviceType::kMediaAudioInput);
++    }
++    if (dice_media[1] == '1') {
++      add(mojom::blink::MediaDeviceType::kMediaVideoInput);
++    }
++    if (dice_media[2] == '1') {
++      add(mojom::blink::MediaDeviceType::kMediaAudioOutput);
++    }
++  }
++
+   ReportCompletedEnumerateDevices(result_contains_nonempty_input_device_ids);
+   result_tracker->Resolve(media_devices);
+   tracer->End();
+diff --git a/third_party/blink/renderer/modules/netinfo/network_information.cc b/third_party/blink/renderer/modules/netinfo/network_information.cc
+--- a/third_party/blink/renderer/modules/netinfo/network_information.cc
++++ b/third_party/blink/renderer/modules/netinfo/network_information.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <algorithm>
+ 
++#include "base/command_line.h"
+ #include "base/time/time.h"
+ #include "third_party/blink/public/mojom/devtools/console_message.mojom-blink.h"
+ #include "third_party/blink/public/platform/task_type.h"
+@@ -27,6 +28,14 @@
+ 
+ namespace {
+ 
++// --dice-connection: an ordinary fast connection, which never changes, instead
++// of the speed measured on this computer.
++bool DiceConnection() {
++  static const bool value =
++      base::CommandLine::ForCurrentProcess()->HasSwitch("dice-connection");
++  return value;
++}
++
+ V8ConnectionType::Enum ConnectionTypeToEnum(WebConnectionType type) {
+   switch (type) {
+     case kWebConnectionTypeCellular2G:
+@@ -111,6 +120,9 @@
+ }
+ 
+ V8EffectiveConnectionType NetworkInformation::effectiveType() {
++  if (DiceConnection()) {
++    return V8EffectiveConnectionType(V8EffectiveConnectionType::Enum::k4G);
++  }
+   MaybeShowWebHoldbackConsoleMsg();
+   std::optional<WebEffectiveConnectionType> override_ect =
+       GetNetworkStateNotifier().GetWebHoldbackEffectiveType();
+@@ -132,6 +144,9 @@
+ }
+ 
+ uint32_t NetworkInformation::rtt() {
++  if (DiceConnection()) {
++    return 50;
++  }
+   MaybeShowWebHoldbackConsoleMsg();
+   std::optional<base::TimeDelta> override_rtt =
+       GetNetworkStateNotifier().GetWebHoldbackHttpRtt();
+@@ -148,6 +163,9 @@
+ }
+ 
+ double NetworkInformation::downlink() {
++  if (DiceConnection()) {
++    return 10;
++  }
+   MaybeShowWebHoldbackConsoleMsg();
+   std::optional<double> override_downlink_mbps =
+       GetNetworkStateNotifier().GetWebHoldbackDownlinkThroughputMbps();
+@@ -165,6 +183,9 @@
+ }
+ 
+ bool NetworkInformation::saveData() const {
++  if (DiceConnection()) {
++    return false;
++  }
+   bool save_data =
+       IsObserving() ? save_data_ : GetNetworkStateNotifier().SaveDataEnabled();
+ 
+@@ -182,6 +203,9 @@
+     const std::optional<double>& downlink_mbps,
+     bool save_data) {
+   DCHECK(GetExecutionContext()->IsContextThread());
++  if (DiceConnection()) {
++    return;
++  }
+ 
+   const String host = Host();
+   uint32_t new_http_rtt_msec =
+diff --git a/third_party/blink/renderer/modules/webgpu/gpu_adapter_info.cc b/third_party/blink/renderer/modules/webgpu/gpu_adapter_info.cc
+--- a/third_party/blink/renderer/modules/webgpu/gpu_adapter_info.cc
++++ b/third_party/blink/renderer/modules/webgpu/gpu_adapter_info.cc
+@@ -4,6 +4,12 @@
+ 
+ #include "third_party/blink/renderer/modules/webgpu/gpu_adapter_info.h"
+ 
++#include <string>
++#include <vector>
++
++#include "base/command_line.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_split.h"
+ #include "third_party/blink/renderer/modules/webgpu/gpu_memory_heap_info.h"
+ #include "third_party/blink/renderer/modules/webgpu/gpu_subgroup_matrix_config.h"
+ 
+@@ -34,7 +40,27 @@
+       type_(type),
+       d3d_shader_model_(d3d_shader_model),
+       vk_driver_version_(vk_driver_version),
+-      power_preference_(power_preference) {}
++      power_preference_(power_preference) {
++  // --dice-webgpu=<vendor>,<architecture>,<smallest subgroup>,<largest>: the
++  // graphics card this browser profile reports, the same as WebGL names.
++  const std::string value =
++      base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(
++          "dice-webgpu");
++  const std::vector<std::string> parts = base::SplitString(
++      value, ",", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
++  unsigned smallest = 0;
++  unsigned largest = 0;
++  if (parts.size() == 4 && base::StringToUint(parts[2], &smallest) &&
++      base::StringToUint(parts[3], &largest)) {
++    vendor_ = String::FromUtf8(parts[0]);
++    architecture_ = String::FromUtf8(parts[1]);
++    subgroup_min_size_ = smallest;
++    subgroup_max_size_ = largest;
++    device_ = g_empty_string;
++    description_ = g_empty_string;
++    driver_ = g_empty_string;
++  }
++}
+ 
+ void GPUAdapterInfo::AppendMemoryHeapInfo(GPUMemoryHeapInfo* info) {
+   memory_heaps_.push_back(info);
+diff --git a/third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc b/third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc
+--- a/third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc
++++ b/third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.cc
+@@ -4,8 +4,10 @@
+ 
+ #include "third_party/blink/renderer/platform/fonts/skia/skia_text_metrics.h"
+ 
++#include "base/command_line.h"
+ #include "base/containers/span.h"
+ #include "build/build_config.h"
++#include "third_party/blink/renderer/platform/dice_fingerprint.h"
+ #include "third_party/blink/renderer/platform/fonts/shaping/harfbuzz_face.h"
+ #include "third_party/blink/renderer/platform/wtf/math_extras.h"
+ #include "third_party/skia/include/core/SkFont.h"
+@@ -14,6 +16,22 @@
+ 
+ namespace blink {
+ 
++namespace {
++
++// --dice-text-size (with --dice-seed): every character is up to 0.05 % wider or
++// narrower. Layout itself uses these widths, so an element, its parent, a range
++// and measureText() all agree; a box whose size the page sets stays exact.
++float DiceAdvanceScale() {
++  static const float scale =
++      base::CommandLine::ForCurrentProcess()->HasSwitch("dice-text-size")
++          ? static_cast<float>(1 +
++                               0.0005 * dice_fingerprint::Variation("advance"))
++          : 1.0f;
++  return scale;
++}
++
++}  // namespace
++
+ void SkFontGetGlyphWidthForHarfBuzz(const SkStrikeRef& strike_ref,
+                                     bool subpixel,
+                                     hb_codepoint_t codepoint,
+@@ -31,6 +49,8 @@
+ 
+   if (!subpixel) {
+     sk_width = SkScalarRoundToInt(sk_width);
++  } else {
++    sk_width *= DiceAdvanceScale();
+   }
+   *width = SkiaScalarToHarfBuzzPosition(sk_width);
+ }
+@@ -62,15 +82,17 @@
+   // HarfBuzz and ensure that enough output write buffer space is available
+   // for the given stride.
+   if (subpixel) {
++    const float dice_scale = DiceAdvanceScale();
+     if (advance_stride_32 == 1) {
+       for (wtf_size_t i = 0; i < count; ++i) {
+-        UNSAFE_BUFFERS(advances[i] = SkiaScalarToHarfBuzzPosition(advance[i]));
++        UNSAFE_BUFFERS(advances[i] = SkiaScalarToHarfBuzzPosition(
++                           advance[i] * dice_scale));
+       }
+     } else {
+       for (wtf_size_t i = 0; i < count;
+            ++i, UNSAFE_BUFFERS(advance += advance_stride_32)) {
+         UNSAFE_BUFFERS(*reinterpret_cast<hb_position_t*>(advance) =
+-                           SkiaScalarToHarfBuzzPosition(*advance));
++                           SkiaScalarToHarfBuzzPosition(*advance * dice_scale));
+       }
+     }
+   } else {
+@@ -218,6 +240,8 @@
+ 
+   if (!font.isSubpixel())
+     sk_width = SkScalarRoundToInt(sk_width);
++  else
++    sk_width *= DiceAdvanceScale();
+ 
+   return sk_width;
+ }

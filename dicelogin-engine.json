@@ -1,1 +1,1 @@
-{"switches":["seed","standard-fonts","cores","memory","hide-local-voices","webgl-image","gpu","hide-webgpu","os-fonts"]}
+{"switches":["seed","standard-fonts","cores","memory","hide-local-voices","webgl-image","gpu","hide-webgpu","os-fonts","platform","text-size","webgpu","connection","media","battery"]}

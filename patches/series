@@ -26,3 +26,5 @@ ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch
 
 dicelogin/canvas-and-audio-per-profile.patch
 dicelogin/profile-identity.patch
+dicelogin/fonts-and-platform.patch
+dicelogin/text-connection-devices.patch
